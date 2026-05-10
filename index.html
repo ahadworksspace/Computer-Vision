@@ -1,0 +1,1292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YOLO — You Only Look Once</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --teal: #00e5b4;
+    --orange: #ff5c35;
+    --dark: #080c14;
+    --navy: #0d1524;
+    --card: #111b2e;
+    --card2: #0f1826;
+    --white: #f0f6ff;
+    --gray: #5a7090;
+    --lgray: #8ba0ba;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Syne', sans-serif;
+    background: var(--dark);
+    color: var(--white);
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+    cursor: default;
+    user-select: none;
+  }
+
+  /* ── SLIDES WRAPPER ─────────────────────────────── */
+  .deck { width: 100%; height: 100vh; position: relative; }
+
+  .slide {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    padding: 48px 64px 88px;
+    opacity: 0; pointer-events: none;
+    transition: opacity .55s ease, transform .55s ease;
+    transform: translateY(30px);
+  }
+  .slide.active {
+    opacity: 1; pointer-events: all;
+    transform: translateY(0);
+  }
+  .slide.exit {
+    opacity: 0; transform: translateY(-30px);
+    transition: opacity .4s ease, transform .4s ease;
+  }
+
+  /* ── SLIDE BG DECORATION ────────────────────────── */
+  .bg-circle {
+    position: absolute; border-radius: 50%;
+    pointer-events: none; z-index: 0;
+  }
+
+  /* ── NAV ARROWS (sides) ─────────────────────────── */
+  .nav-arrow {
+    position: fixed; top: 50%; transform: translateY(-50%);
+    width: 42px; height: 42px; border-radius: 50%;
+    background: rgba(13,21,36,.8);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0,229,180,.18);
+    color: var(--teal); font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; z-index: 999;
+    transition: background .2s, border-color .2s, transform .2s;
+  }
+  .nav-arrow:hover {
+    background: rgba(0,229,180,.15);
+    border-color: rgba(0,229,180,.5);
+    transform: translateY(-50%) scale(1.08);
+  }
+  .nav-arrow.left  { left: 16px; }
+  .nav-arrow.right { right: 16px; }
+  .nav-arrow:disabled { opacity: .25; pointer-events: none; }
+
+  /* ── DOTS (bottom center, slim) ─────────────────── */
+  nav {
+    position: fixed; bottom: 20px; left: 50%;
+    transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    z-index: 999; pointer-events: none;
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: rgba(0,229,180,.2);
+    border: 1.5px solid rgba(0,229,180,.3);
+    cursor: pointer; pointer-events: all;
+    transition: all .3s;
+  }
+  .dot.on {
+    background: var(--teal);
+    border-color: var(--teal);
+    transform: scale(1.35);
+    box-shadow: 0 0 8px rgba(0,229,180,.5);
+  }
+  .slide-count {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px; color: var(--gray);
+    min-width: 36px; text-align: center;
+    pointer-events: none;
+  }
+
+  /* Source link */
+  .source {
+    position: fixed; bottom: 12px; right: 24px;
+    font-family: 'Space Mono', monospace;
+    font-size: 10px; color: var(--gray);
+    text-decoration: none; z-index: 99;
+    transition: color .2s;
+  }
+  .source:hover { color: var(--teal); }
+
+  /* ── COMMON ELEMENTS ───────────────────────────── */
+  .slide-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px; letter-spacing: 3px;
+    color: var(--teal); text-transform: uppercase;
+    margin-bottom: 6px; z-index: 1;
+  }
+  .slide-title {
+    font-size: clamp(32px, 4.5vw, 54px);
+    font-weight: 800; line-height: 1.05;
+    z-index: 1; margin-bottom: 4px;
+  }
+  .accent { color: var(--teal); }
+  .accent-o { color: var(--orange); }
+
+  .divider {
+    width: 48px; height: 3px;
+    background: var(--teal);
+    margin: 14px 0 28px;
+    z-index: 1;
+  }
+
+  /* ── CARDS ─────────────────────────────────────── */
+  .card {
+    background: var(--card);
+    border: 1px solid rgba(0,229,180,.08);
+    border-radius: 14px;
+    padding: 22px 24px;
+    position: relative; overflow: hidden;
+    transition: border-color .3s, transform .3s;
+    z-index: 1;
+  }
+  .card:hover {
+    border-color: rgba(0,229,180,.3);
+    transform: translateY(-2px);
+  }
+  .card::before {
+    content: '';
+    position: absolute; top: 0; left: 0;
+    width: 3px; height: 100%;
+    background: var(--teal);
+  }
+  .card.orange::before { background: var(--orange); }
+
+  /* ── GRID LAYOUTS ───────────────────────────────── */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; z-index:1; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; z-index:1; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; z-index:1; }
+
+  /* ── ANIMATIONS ─────────────────────────────────── */
+  @keyframes fadeUp {
+    from { opacity:0; transform:translateY(20px); }
+    to   { opacity:1; transform:translateY(0); }
+  }
+  @keyframes growBar {
+    from { width: 0; }
+    to   { width: var(--w); }
+  }
+  @keyframes pulse {
+    0%,100% { opacity:1; }
+    50%      { opacity:.6; }
+  }
+  @keyframes float {
+    0%,100% { transform: translateY(0); }
+    50%      { transform: translateY(-12px); }
+  }
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+  }
+
+  .slide.active .animate {
+    animation: fadeUp .5s ease both;
+  }
+  .slide.active .animate:nth-child(1) { animation-delay:.05s; }
+  .slide.active .animate:nth-child(2) { animation-delay:.12s; }
+  .slide.active .animate:nth-child(3) { animation-delay:.19s; }
+  .slide.active .animate:nth-child(4) { animation-delay:.26s; }
+  .slide.active .animate:nth-child(5) { animation-delay:.33s; }
+  .slide.active .animate:nth-child(6) { animation-delay:.40s; }
+  .slide.active .animate:nth-child(7) { animation-delay:.47s; }
+  .slide.active .animate:nth-child(8) { animation-delay:.54s; }
+  .slide.active .animate:nth-child(9) { animation-delay:.61s; }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 1 — TITLE
+  ══════════════════════════════════════════════════ */
+  #s1 { background: var(--dark); justify-content: center; }
+
+  .s1-yolo {
+    font-size: clamp(80px, 13vw, 160px);
+    font-weight: 800; color: var(--teal);
+    line-height: 1; z-index:1;
+    text-shadow: 0 0 80px rgba(0,229,180,.25);
+    animation: float 6s ease-in-out infinite;
+  }
+  .s1-full { font-size: 22px; color: var(--lgray); font-style: italic; z-index:1; margin: 8px 0 4px; }
+  .s1-sub  { font-size: 14px; color: var(--gray); z-index:1; font-family:'Space Mono',monospace; }
+
+  .s1-stats {
+    display: flex; gap: 16px; margin-top: 40px; z-index:1;
+  }
+  .s1-stat {
+    background: var(--card);
+    border: 1px solid rgba(0,229,180,.12);
+    border-radius: 12px;
+    padding: 18px 24px;
+    text-align: center; flex:1;
+    transition: transform .3s;
+  }
+  .s1-stat:hover { transform: translateY(-4px); }
+  .s1-stat-val { font-size: 28px; font-weight: 800; color: var(--teal); }
+  .s1-stat-lbl { font-size: 11px; color: var(--gray); margin-top: 4px; font-family:'Space Mono',monospace; }
+
+  .badge {
+    display: inline-block;
+    background: rgba(0,229,180,.15);
+    border: 1px solid rgba(0,229,180,.3);
+    color: var(--teal);
+    font-family: 'Space Mono', monospace;
+    font-size: 10px; letter-spacing: 2px;
+    padding: 5px 12px; border-radius: 20px;
+    margin-bottom: 22px; z-index:1;
+  }
+
+  .s1-ring {
+    position: absolute; right: -80px; top: -80px;
+    width: 500px; height: 500px; border-radius: 50%;
+    border: 1.5px solid rgba(0,229,180,.08);
+    animation: spin 30s linear infinite;
+  }
+  .s1-ring2 {
+    position: absolute; right: 40px; top: 40px;
+    width: 340px; height: 340px; border-radius: 50%;
+    border: 1px dashed rgba(0,229,180,.05);
+    animation: spin 20s linear infinite reverse;
+  }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 2 — WHAT IS YOLO
+  ══════════════════════════════════════════════════ */
+  #s2 { background: var(--navy); }
+
+  .def-box {
+    background: var(--card2);
+    border-left: 3px solid var(--teal);
+    border-radius: 0 12px 12px 0;
+    padding: 18px 22px; z-index:1;
+    margin-bottom: 22px;
+    font-size: 14.5px; color: var(--lgray); line-height:1.7;
+  }
+  .feat-card {
+    background: var(--card);
+    border: 1px solid rgba(0,229,180,.08);
+    border-radius: 12px; padding: 18px 16px;
+    text-align: center; z-index:1;
+    transition: all .3s;
+  }
+  .feat-card:hover { border-color: rgba(0,229,180,.3); transform: translateY(-3px); }
+  .feat-icon { font-size: 28px; margin-bottom: 8px; }
+  .feat-title { font-size: 13px; font-weight: 700; color: var(--teal); margin-bottom: 4px; }
+  .feat-desc  { font-size: 11px; color: var(--gray); line-height:1.5; }
+
+  .vs-row { display: flex; gap: 12px; z-index:1; margin-top: 18px; }
+  .vs-card {
+    flex:1; padding: 12px 16px; border-radius: 10px;
+    border: 1px solid rgba(0,229,180,.1);
+    font-size: 12px;
+  }
+  .vs-card.hi { background: var(--teal); color: var(--dark); }
+  .vs-card:not(.hi) { background: var(--card); color: var(--lgray); }
+  .vs-name { font-weight: 700; font-size: 13px; margin-bottom: 3px; }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 3 — HISTORY
+  ══════════════════════════════════════════════════ */
+  #s3 { background: var(--dark); }
+
+  .paper-box {
+    background: var(--card2);
+    border: 1px solid rgba(0,229,180,.15);
+    border-radius: 12px; padding: 18px 22px;
+    z-index:1; margin-bottom: 20px;
+  }
+  .paper-title { font-size: 11px; font-weight: 700; color: var(--teal); letter-spacing:1px; margin-bottom: 6px; font-family:'Space Mono',monospace; }
+  .paper-name  { font-style: italic; font-size: 14px; color: var(--white); margin-bottom: 6px; }
+  .paper-meta  { font-size: 11px; color: var(--gray); font-family:'Space Mono',monospace; }
+
+  .history-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; z-index:1; }
+
+  .creator-list { display: flex; flex-direction: column; gap: 8px; }
+  .creator-item {
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--card); border-radius: 8px; padding: 10px 14px;
+    border-left: 3px solid var(--teal);
+    transition: transform .2s;
+  }
+  .creator-item:hover { transform: translateX(4px); }
+  .c-name { font-size: 13px; font-weight: 700; color: var(--white); }
+  .c-role { font-size: 10px; color: var(--teal); margin-top: 1px; }
+  .c-org  { font-size: 10px; color: var(--gray); font-family:'Space Mono',monospace; text-align:right; }
+
+  .timeline { display: flex; flex-direction: column; gap: 0; }
+  .tl-item  { display: flex; gap: 14px; position: relative; padding-bottom: 14px; }
+  .tl-item:last-child { padding-bottom: 0; }
+  .tl-line  {
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .tl-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--teal); flex-shrink:0;
+    box-shadow: 0 0 10px var(--teal);
+  }
+  .tl-connector {
+    width: 2px; flex:1; background: rgba(0,229,180,.2); margin-top: 3px;
+  }
+  .tl-item:last-child .tl-connector { display:none; }
+  .tl-content { flex:1; padding-top: 0; }
+  .tl-year  { font-family:'Space Mono',monospace; font-size:10px; color: var(--teal); }
+  .tl-name  { font-size: 13px; font-weight: 700; color: var(--white); }
+  .tl-arxiv { font-size: 10px; color: var(--gray); font-family:'Space Mono',monospace; }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 4 — HOW IT WORKS
+  ══════════════════════════════════════════════════ */
+  #s4 { background: var(--navy); }
+
+  .steps-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; z-index:1; flex:1; }
+  .step-card {
+    background: var(--card2);
+    border: 1px solid rgba(0,229,180,.1);
+    border-radius: 14px; padding: 20px 22px;
+    transition: all .3s; position:relative; overflow:hidden;
+  }
+  .step-card:hover { border-color: rgba(0,229,180,.35); transform: translateY(-3px); }
+  .step-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 50%;
+    background: var(--teal); color: var(--dark);
+    font-weight: 800; font-size: 16px; margin-bottom: 12px;
+    box-shadow: 0 0 20px rgba(0,229,180,.4);
+  }
+  .step-title { font-size: 15px; font-weight: 700; color: var(--teal); margin-bottom: 8px; }
+  .step-desc  { font-size: 12.5px; color: var(--lgray); line-height: 1.6; }
+
+  .formula-bar {
+    display: flex; gap: 12px; z-index:1;
+    background: var(--card); border-radius: 10px; padding: 12px 20px;
+    margin-top: 16px; flex-wrap: wrap; justify-content: center;
+  }
+  .formula-item { font-family:'Space Mono',monospace; font-size: 11px; color: var(--teal); }
+  .formula-sep  { color: var(--gray); }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 5 — VERSION HISTORY
+  ══════════════════════════════════════════════════ */
+  #s5 { background: var(--dark); }
+
+  .ver-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px; z-index:1; flex:1;
+  }
+  .ver-card {
+    background: var(--card);
+    border: 1px solid rgba(0,229,180,.08);
+    border-radius: 12px; padding: 16px 18px;
+    position:relative; overflow:hidden;
+    transition: all .3s;
+  }
+  .ver-card:hover { border-color: rgba(0,229,180,.3); transform: translateY(-3px); }
+  .ver-card.latest {
+    background: var(--teal);
+    border-color: var(--teal);
+  }
+  .ver-card::before {
+    content:''; position:absolute; top:0; left:0;
+    width:3px; height:100%; background: var(--teal);
+  }
+  .ver-card.latest::before { background: rgba(0,0,0,.2); }
+  .ver-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .ver-name { font-size: 14px; font-weight: 800; color: var(--teal); }
+  .ver-card.latest .ver-name { color: var(--dark); }
+  .ver-year { font-family:'Space Mono',monospace; font-size: 11px; color: var(--gray); }
+  .ver-card.latest .ver-year { color: rgba(0,0,0,.5); }
+  .ver-desc { font-size: 11px; color: var(--lgray); line-height: 1.5; }
+  .ver-card.latest .ver-desc { color: rgba(0,0,0,.7); }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 6 — APPLICATIONS
+  ══════════════════════════════════════════════════ */
+  #s6 { background: var(--navy); }
+
+  .app-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px; z-index:1; flex:1;
+  }
+  .app-card {
+    background: var(--card2);
+    border: 1px solid rgba(0,229,180,.07);
+    border-radius: 12px; padding: 20px 14px;
+    text-align: center;
+    transition: all .3s; cursor:default;
+  }
+  .app-card:hover {
+    border-color: rgba(0,229,180,.3);
+    background: var(--card);
+    transform: translateY(-4px);
+    box-shadow: 0 12px 32px rgba(0,0,0,.4);
+  }
+  .app-icon { font-size: 30px; margin-bottom: 10px; }
+  .app-name { font-size: 12px; font-weight: 700; color: var(--teal); margin-bottom: 5px; }
+  .app-desc { font-size: 10.5px; color: var(--gray); line-height: 1.5; }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 7 — BENCHMARKS
+  ══════════════════════════════════════════════════ */
+  #s7 { background: var(--dark); }
+
+  .bench-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; z-index:1; flex:1; }
+  .bench-title { font-size: 12px; font-weight: 700; color: var(--teal); letter-spacing: 2px; margin-bottom: 16px; font-family:'Space Mono',monospace; }
+
+  .bar-row { margin-bottom: 14px; }
+  .bar-label { display:flex; justify-content:space-between; margin-bottom: 5px; }
+  .bar-name  { font-size: 12px; color: var(--lgray); }
+  .bar-val   { font-family:'Space Mono',monospace; font-size: 12px; color: var(--white); font-weight: 700; }
+  .bar-track { background: rgba(255,255,255,.05); border-radius: 4px; height: 8px; overflow:hidden; }
+  .bar-fill  {
+    height: 100%; border-radius: 4px;
+    background: var(--teal);
+    width: 0; transition: width 1.2s cubic-bezier(.25,.8,.25,1);
+  }
+  .bar-fill.orange { background: var(--orange); }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 8 — STRENGTHS & LIMITATIONS
+  ══════════════════════════════════════════════════ */
+  #s8 { background: var(--navy); }
+
+  .sl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; z-index:1; flex:1; }
+  .sl-col-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; font-weight: 700; letter-spacing: 2px;
+    padding: 10px 16px; border-radius: 8px; margin-bottom: 12px;
+    font-family:'Space Mono',monospace;
+  }
+  .sl-col-title.green { background: rgba(0,229,180,.12); color: var(--teal); border: 1px solid rgba(0,229,180,.2); }
+  .sl-col-title.red   { background: rgba(255,92,53,.12);  color: var(--orange); border: 1px solid rgba(255,92,53,.2); }
+
+  .sl-item {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 10px 14px; border-radius: 8px;
+    background: var(--card); margin-bottom: 8px;
+    font-size: 12.5px; color: var(--lgray); line-height:1.5;
+    transition: transform .2s;
+  }
+  .sl-item:hover { transform: translateX(4px); }
+  .sl-dot { width:6px; height:6px; border-radius:50%; margin-top:5px; flex-shrink:0; }
+  .sl-dot.g { background: var(--teal); }
+  .sl-dot.r { background: var(--orange); }
+
+  /* ══════════════════════════════════════════════════
+     SLIDE 9 — CONCLUSION
+  ══════════════════════════════════════════════════ */
+  #s9 { background: var(--dark); justify-content: center; }
+
+  .concl-sub { font-size: 16px; color: var(--teal); margin-bottom: 28px; z-index:1; font-weight:700; }
+  .concl-list { z-index:1; margin-bottom: 28px; }
+  .concl-item {
+    display:flex; gap: 14px; align-items: flex-start;
+    padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,.05);
+  }
+  .concl-item:last-child { border-bottom: none; }
+  .concl-num {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: var(--teal); color: var(--dark);
+    display: flex; align-items:center; justify-content:center;
+    font-weight: 800; font-size: 13px; flex-shrink:0;
+  }
+  .concl-text { font-size: 14px; color: var(--lgray); line-height: 1.5; padding-top: 4px; }
+
+  .quote-box {
+    background: rgba(0,229,180,.08);
+    border: 1px solid rgba(0,229,180,.2);
+    border-radius: 12px; padding: 18px 24px;
+    z-index:1;
+  }
+  .quote-text {
+    font-style: italic; font-size: 15px; color: var(--white);
+    text-align: center; line-height: 1.6;
+  }
+
+  /* ── KEYBOARD HINT ──────────────────────────────── */
+  .kbd-hint {
+    position: fixed; top: 20px; right: 24px;
+    font-family:'Space Mono',monospace; font-size: 10px;
+    color: var(--gray); z-index: 99;
+  }
+  .kbd { display:inline-block; padding: 2px 6px; border:1px solid var(--gray); border-radius:4px; font-size:10px; }
+
+  /* scrollbar hidden */
+  ::-webkit-scrollbar { display:none; }
+
+
+  /* ═════════════════════════════════════
+   RESPONSIVE MEDIA QUERIES
+═════════════════════════════════════ */
+
+/* Large Tablets */
+@media (max-width: 1200px) {
+
+  .ver-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .app-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .bench-grid,
+  .history-grid,
+  .sl-grid,
+  .steps-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .slide {
+    padding: 40px 40px 90px;
+  }
+}
+
+/* Tablets */
+@media (max-width: 992px) {
+
+  body {
+    overflow-x: hidden;
+  }
+
+  .slide {
+    padding: 32px 28px 90px;
+    overflow-y: auto;
+  }
+
+  .slide-title {
+    font-size: 42px;
+  }
+
+  .s1-yolo {
+    font-size: 100px;
+  }
+
+  .s1-stats {
+    flex-wrap: wrap;
+  }
+
+  .s1-stat {
+    min-width: calc(50% - 8px);
+  }
+
+  .vs-row {
+    flex-direction: column;
+  }
+
+  .grid-3,
+  .grid-4,
+  .ver-grid,
+  .app-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .formula-bar {
+    gap: 8px;
+  }
+
+  .nav-arrow {
+    width: 38px;
+    height: 38px;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    object-fit: contain;
+  }
+}
+
+/* Mobile */
+@media (max-width: 768px) {
+
+  body {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .deck {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .slide {
+    padding: 24px 18px 100px;
+    overflow-y: auto;
+  }
+
+  .slide-title {
+    font-size: 32px;
+    line-height: 1.2;
+  }
+
+  .slide-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+  }
+
+  .divider {
+    margin: 12px 0 20px;
+  }
+
+  .s1-yolo {
+    font-size: 72px;
+    text-align: center;
+  }
+
+  .s1-full {
+    font-size: 18px;
+    text-align: center;
+  }
+
+  .s1-sub {
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .s1-stats {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .s1-stat {
+    width: 100%;
+  }
+
+  .grid-2,
+  .grid-3,
+  .grid-4,
+  .history-grid,
+  .steps-grid,
+  .ver-grid,
+  .app-grid,
+  .bench-grid,
+  .sl-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .creator-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .c-org {
+    text-align: left;
+  }
+
+  .formula-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .formula-sep {
+    display: none;
+  }
+
+  .nav-arrow {
+    width: 34px;
+    height: 34px;
+    font-size: 14px;
+  }
+
+  .nav-arrow.left {
+    left: 8px;
+  }
+
+  .nav-arrow.right {
+    right: 8px;
+  }
+
+  nav {
+    bottom: 12px;
+  }
+
+  .kbd-hint,
+  .source {
+    display: none;
+  }
+
+  .feat-card,
+  .step-card,
+  .app-card,
+  .ver-card,
+  .card {
+    padding: 16px;
+  }
+
+  .quote-text {
+    font-size: 13px;
+  }
+
+  .concl-text {
+    font-size: 13px;
+  }
+
+  .paper-meta {
+    line-height: 1.6;
+  }
+
+  img {
+    width: 100%;
+    height: auto;
+    border-radius: 10px;
+  }
+}
+
+/* Small Mobile */
+@media (max-width: 480px) {
+
+  .slide {
+    padding: 20px 14px 100px;
+  }
+
+  .slide-title {
+    font-size: 26px;
+  }
+
+  .s1-yolo {
+    font-size: 56px;
+  }
+
+  .s1-full {
+    font-size: 15px;
+  }
+
+  .s1-sub {
+    font-size: 11px;
+  }
+
+  .s1-stat-val {
+    font-size: 22px;
+  }
+
+  .feat-title,
+  .step-title,
+  .app-name,
+  .ver-name {
+    font-size: 12px;
+  }
+
+  .feat-desc,
+  .step-desc,
+  .app-desc,
+  .ver-desc {
+    font-size: 10px;
+  }
+
+  .nav-arrow {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+  }
+}
+</style>
+</head>
+<body>
+
+<div class="deck" id="deck">
+
+  <!-- ═══ SLIDE 1 — TITLE ═══════════════════════════════════════════ -->
+  <section class="slide active" id="s1">
+    <div class="s1-ring"></div>
+    <div class="s1-ring2"></div>
+    <div class="badge animate">⬡ COMPUTER VISION</div>
+    <div class="s1-yolo animate">YOLO</div>
+    <div class="s1-full animate">You Only Look Once</div>
+    <div class="s1-sub animate">Real-Time Object Detection with Deep Learning</div>
+    <div class="s1-stats animate">
+      <div class="s1-stat">
+        <div class="s1-stat-val">2015</div>
+        <div class="s1-stat-lbl">Year</div>
+      </div>
+      <div class="s1-stat">
+        <div class="s1-stat-val">10+</div>
+        <div class="s1-stat-lbl">Versions</div>
+      </div>
+      <div class="s1-stat">
+        <div class="s1-stat-val">45 FPS</div>
+        <div class="s1-stat-lbl">Speed</div>
+      </div>
+      <div class="s1-stat">
+        <div class="s1-stat-val">63.4%</div>
+        <div class="s1-stat-lbl">mAP</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" id="2">
+<br><br><br>
+    <h1 style="text-align: center; margin-top: 20vh;"><b>Presented by</b></h1>
+
+    <br><br><br>
+    <h2 style="text-align: center;">Abdul Ahad</h2>
+
+    <br><br><br>
+
+    <h2 style="text-align: center;">Muhammad Irfan</h2>
+
+  </section>
+
+  <!-- ═══ SLIDE 2 — WHAT IS YOLO ═══════════════════════════════════ -->
+  <section class="slide" id="s2">
+    <div class="slide-label animate">01 — Overview</div>
+    <div class="slide-title animate">What is <span class="accent">YOLO</span>?</div>
+    <div class="divider animate"></div>
+    <div class="def-box animate">
+      YOLO frames object detection as a <strong style="color:var(--white)">single regression problem</strong> — from image pixels directly to bounding box coordinates and class probabilities. One forward pass. Full image. Real-time output.
+    </div>
+    <div class="grid-4 animate">
+      <div class="feat-card">
+        <div class="feat-icon">⚡</div>
+        <div class="feat-title">Extremely Fast</div>
+        <div class="feat-desc">45+ FPS real-time processing</div>
+      </div>
+      <div class="feat-card">
+        <div class="feat-icon">🎯</div>
+        <div class="feat-title">Highly Accurate</div>
+        <div class="feat-desc">Competitive mAP scores</div>
+      </div>
+      <div class="feat-card">
+        <div class="feat-icon">🧠</div>
+        <div class="feat-title">Single Network</div>
+        <div class="feat-desc">One pass, full image</div>
+      </div>
+      <div class="feat-card">
+        <div class="feat-icon">🔄</div>
+        <div class="feat-title">End-to-End</div>
+        <div class="feat-desc">Optimized for detection</div>
+      </div>
+    </div>
+    <div class="vs-row animate">
+      <div class="vs-card hi">
+        <div class="vs-name">YOLO</div>
+        <div>Finds WHERE + WHAT — Object Detection</div>
+      </div>
+      <div class="vs-card">
+        <div class="vs-name" style="color:var(--teal)">CNN</div>
+        <div>Finds WHAT only — Classification</div>
+      </div>
+      <div class="vs-card">
+        <div class="vs-name" style="color:var(--teal)">Mask R-CNN</div>
+        <div>Pixel-level analysis — Segmentation</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ SLIDE 3 — HISTORY ═════════════════════════════════════════ -->
+  <section class="slide" id="s3">
+    <div class="slide-label animate">02 — Origin</div>
+    <div class="slide-title animate">History &amp; <span class="accent">Origin</span></div>
+    <div class="divider animate"></div>
+    <div class="paper-box animate">
+      <div class="paper-title">Original Paper</div>
+      <div class="paper-name">"You Only Look Once: Unified, Real-Time Object Detection"</div>
+      <div class="paper-meta">Published: June 2015 &nbsp;|&nbsp; arXiv:1506.02640 &nbsp;|&nbsp; Presented at CVPR 2016</div>
+    </div>
+    <div class="history-grid animate">
+      <div>
+        <div style="font-size:11px;color:var(--teal);font-family:'Space Mono',monospace;letter-spacing:2px;margin-bottom:10px;">CREATORS</div>
+        <div class="creator-list">
+          <div class="creator-item">
+            <div><div class="c-name">Joseph Redmon</div><div class="c-role">Lead Author & Creator</div></div>
+            <div class="c-org">Univ. of Washington</div>
+          </div>
+          <div class="creator-item">
+            <div><div class="c-name">Santosh Divvala</div><div class="c-role">Co-Author</div></div>
+            <div class="c-org">Allen Inst. for AI</div>
+          </div>
+          <div class="creator-item">
+            <div><div class="c-name">Ross Girshick</div><div class="c-role">Co-Author</div></div>
+            <div class="c-org">Facebook AI Research</div>
+          </div>
+          <div class="creator-item">
+            <div><div class="c-name">Ali Farhadi</div><div class="c-role">Co-Author & Advisor</div></div>
+            <div class="c-org">Univ. of Washington</div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--teal);font-family:'Space Mono',monospace;letter-spacing:2px;margin-bottom:10px;">TIMELINE</div>
+        <div class="timeline">
+          <div class="tl-item">
+            <div class="tl-line"><div class="tl-dot"></div><div class="tl-connector"></div></div>
+            <div class="tl-content"><div class="tl-year">Jun 2015</div><div class="tl-name">YOLOv1</div><div class="tl-arxiv">arXiv:1506.02640</div></div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-line"><div class="tl-dot"></div><div class="tl-connector"></div></div>
+            <div class="tl-content"><div class="tl-year">Dec 2016</div><div class="tl-name">YOLOv2 / YOLO9000</div><div class="tl-arxiv">arXiv:1612.08242</div></div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-line"><div class="tl-dot"></div><div class="tl-connector"></div></div>
+            <div class="tl-content"><div class="tl-year">Apr 2018</div><div class="tl-name">YOLOv3</div><div class="tl-arxiv">arXiv:1804.02767</div></div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-line"><div class="tl-dot"></div><div class="tl-connector"></div></div>
+            <div class="tl-content"><div class="tl-year">2020+</div><div class="tl-name">v4 → v10</div><div class="tl-arxiv">Community-driven</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+ 
+
+  <!-- ═══ SLIDE 4 — HOW IT WORKS ═══════════════════════════════════ -->
+  <section class="slide" id="s4">
+    <div class="slide-label animate">03 — Architecture</div>
+    <div class="slide-title animate">How <span class="accent">YOLO</span> Works</div>
+    <div class="divider animate"></div>
+    <div class="steps-grid animate">
+      <div class="step-card">
+        <div class="step-num">1</div>
+        <div class="step-title">Grid Division</div>
+        <div class="step-desc">Image split into S×S grid (13×13 or 19×19). Each cell responsible for detecting objects whose center falls within it.</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num">2</div>
+        <div class="step-title">Bounding Box Prediction</div>
+        <div class="step-desc">Each cell predicts B bounding boxes: (x, y, w, h, confidence). Score = P(Object) × IoU(predicted, ground_truth).</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num">3</div>
+        <div class="step-title">Class Probabilities</div>
+        <div class="step-desc">Each cell predicts C conditional class probabilities. On COCO dataset: 80 classes total.</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num">4</div>
+        <div class="step-title">NMS Filtering</div>
+        <div class="step-desc">Non-Maximum Suppression removes duplicate detections. Only highest confidence box per object is kept.</div>
+      </div>
+    </div>
+    <div class="formula-bar animate">
+      <span class="formula-item">Output: S×S×(B×5+C)</span>
+      <span class="formula-sep">|</span>
+      <span class="formula-item">Backbone: Darknet-53</span>
+      <span class="formula-sep">|</span>
+      <span class="formula-item">Loss: MSE + Cross-Entropy</span>
+      <span class="formula-sep">|</span>
+      <span class="formula-item">Activation: Leaky ReLU</span>
+    </div>
+  </section>
+
+
+   <section class="slide" id="s4">
+    <h1>Working phenomenon</h1>
+    <img src="https://i0.wp.com/ubiai.tools/wp-content/uploads/2023/10/YOLO.jpg?fit=1200%2C600&ssl=1" alt="">
+
+  </section>
+
+  <!-- ═══ SLIDE 5 — VERSION HISTORY ════════════════════════════════ -->
+  <section class="slide" id="s5">
+    <div class="slide-label animate">04 — Evolution</div>
+    <div class="slide-title animate">Version <span class="accent">History</span></div>
+    <div class="divider animate"></div>
+    <div class="ver-grid animate">
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v1</div><div class="ver-year">2015</div></div>
+        <div class="ver-desc">Grid-based detection, 45 FPS, 63.4% mAP on VOC</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v2</div><div class="ver-year">2016</div></div>
+        <div class="ver-desc">Anchor boxes, Batch Normalization, detects 9000 classes</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v3</div><div class="ver-year">2018</div></div>
+        <div class="ver-desc">Darknet-53 backbone, multi-scale detection (3 scales)</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v4</div><div class="ver-year">2020</div></div>
+        <div class="ver-desc">CSPDarknet, PANet, Mosaic augmentation</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v5</div><div class="ver-year">2020</div></div>
+        <div class="ver-desc">PyTorch-based, 5 model sizes (n/s/m/l/x), easy deployment</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v7</div><div class="ver-year">2022</div></div>
+        <div class="ver-desc">E-ELAN architecture, re-parameterization, SOTA speed</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v8</div><div class="ver-year">2023</div></div>
+        <div class="ver-desc">Unified: detection, segmentation, pose, OBB, classification</div>
+      </div>
+      <div class="ver-card">
+        <div class="ver-top"><div class="ver-name">YOLO v9</div><div class="ver-year">2024</div></div>
+        <div class="ver-desc">PGI (Programmable Gradient Info), GELAN architecture</div>
+      </div>
+      <div class="ver-card latest">
+        <div class="ver-top"><div class="ver-name">YOLO v10</div><div class="ver-year">2024</div></div>
+        <div class="ver-desc">NMS-free head, dual assignment strategy — Latest</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ SLIDE 6 — APPLICATIONS ═══════════════════════════════════ -->
+  <section class="slide" id="s6">
+    <div class="slide-label animate">05 — Use Cases</div>
+    <div class="slide-title animate">Real-World <span class="accent">Applications</span></div>
+    <div class="divider animate"></div>
+    <div class="app-grid animate">
+      <div class="app-card">
+        <div class="app-icon">🚗</div>
+        <div class="app-name">Autonomous Vehicles</div>
+        <div class="app-desc">Tesla, Waymo — pedestrian & obstacle detection</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">🏥</div>
+        <div class="app-name">Medical Imaging</div>
+        <div class="app-desc">Tumor detection, X-ray analysis, pathology</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">🏭</div>
+        <div class="app-name">Industrial QC</div>
+        <div class="app-desc">Defect detection, assembly line automation</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">📹</div>
+        <div class="app-name">Surveillance</div>
+        <div class="app-desc">Crowd monitoring, license plate recognition</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">🛒</div>
+        <div class="app-name">Retail Analytics</div>
+        <div class="app-desc">Amazon Go checkout-free, shelf monitoring</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">🌾</div>
+        <div class="app-name">Agriculture</div>
+        <div class="app-desc">Crop disease, drone-based field monitoring</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">🏈</div>
+        <div class="app-name">Sports Analytics</div>
+        <div class="app-desc">Player tracking, ball detection, referee assist</div>
+      </div>
+      <div class="app-card">
+        <div class="app-icon">🤖</div>
+        <div class="app-name">Robotics & Drones</div>
+        <div class="app-desc">Object grasping, search-and-rescue operations</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ SLIDE 7 — BENCHMARKS ══════════════════════════════════════ -->
+  <section class="slide" id="s7">
+    <div class="slide-label animate">06 — Benchmarks</div>
+    <div class="slide-title animate">Performance &amp; <span class="accent">Benchmarks</span></div>
+    <div class="divider animate"></div>
+    <div class="bench-grid animate">
+      <div>
+        <div class="bench-title">Speed (FPS)</div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv1</span><span class="bar-val">45 FPS</span></div>
+          <div class="bar-track"><div class="bar-fill" style="--w:32.1%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv2</span><span class="bar-val">67 FPS</span></div>
+          <div class="bar-track"><div class="bar-fill" style="--w:47.8%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv3</span><span class="bar-val">35 FPS</span></div>
+          <div class="bar-track"><div class="bar-fill" style="--w:25%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv5s</span><span class="bar-val">140 FPS</span></div>
+          <div class="bar-track"><div class="bar-fill" style="--w:100%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv8x</span><span class="bar-val">52 FPS</span></div>
+          <div class="bar-track"><div class="bar-fill" style="--w:37.1%"></div></div>
+        </div>
+      </div>
+      <div>
+        <div class="bench-title">Accuracy (mAP)</div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv1</span><span class="bar-val">63.4%</span></div>
+          <div class="bar-track"><div class="bar-fill orange" style="--w:77.2%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv2</span><span class="bar-val">78.6%</span></div>
+          <div class="bar-track"><div class="bar-fill orange" style="--w:95.7%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv3</span><span class="bar-val">82.1%</span></div>
+          <div class="bar-track"><div class="bar-fill orange" style="--w:100%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv8x</span><span class="bar-val">53.9 AP</span></div>
+          <div class="bar-track"><div class="bar-fill orange" style="--w:65.6%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span class="bar-name">YOLOv10X</span><span class="bar-val">54.4 AP</span></div>
+          <div class="bar-track"><div class="bar-fill orange" style="--w:66.3%"></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ SLIDE 8 — STRENGTHS & LIMITATIONS ════════════════════════ -->
+  <section class="slide" id="s8">
+    <div class="slide-label animate">07 — Analysis</div>
+    <div class="slide-title animate">Strengths &amp; <span class="accent-o">Limitations</span></div>
+    <div class="divider animate" style="background:var(--orange)"></div>
+    <div class="sl-grid animate">
+      <div>
+        <div class="sl-col-title green">✓ &nbsp;Strengths</div>
+        <div class="sl-item"><div class="sl-dot g"></div>Extremely fast — 30–140 FPS, real-time capable</div>
+        <div class="sl-item"><div class="sl-dot g"></div>Single-stage: no region proposals needed</div>
+        <div class="sl-item"><div class="sl-dot g"></div>End-to-end training in one forward pass</div>
+        <div class="sl-item"><div class="sl-dot g"></div>Good generalization across different domains</div>
+        <div class="sl-item"><div class="sl-dot g"></div>Huge community & pre-trained weights</div>
+        <div class="sl-item"><div class="sl-dot g"></div>Works on edge devices (TinyYOLO, ONNX)</div>
+      </div>
+      <div>
+        <div class="sl-col-title red">✗ &nbsp;Limitations</div>
+        <div class="sl-item"><div class="sl-dot r"></div>Struggles with small objects in dense scenes</div>
+        <div class="sl-item"><div class="sl-dot r"></div>Difficulty detecting grouped/overlapping objects</div>
+        <div class="sl-item"><div class="sl-dot r"></div>Less precise than two-stage detectors (Faster R-CNN)</div>
+        <div class="sl-item"><div class="sl-dot r"></div>Sensitive to bounding box aspect ratios</div>
+        <div class="sl-item"><div class="sl-dot r"></div>Original author stopped development in 2020</div>
+        <div class="sl-item"><div class="sl-dot r"></div>Multiple unofficial versions cause fragmentation</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ SLIDE 9 — CONCLUSION ══════════════════════════════════════ -->
+  <section class="slide" id="s9">
+    <div class="s1-ring" style="opacity:.4"></div>
+    <div class="slide-label animate">08 — Summary</div>
+    <div class="slide-title animate">YOLO Changed Object Detection <span class="accent">Forever</span></div>
+    <div class="divider animate"></div>
+    <div class="concl-list animate">
+      <div class="concl-item">
+        <div class="concl-num">1</div>
+        <div class="concl-text">Single-stage detection unified speed and accuracy into one elegant framework</div>
+      </div>
+      <div class="concl-item">
+        <div class="concl-num">2</div>
+        <div class="concl-text">Introduced in 2015 by Joseph Redmon — now 10+ versions with a thriving community</div>
+      </div>
+      <div class="concl-item">
+        <div class="concl-num">3</div>
+        <div class="concl-text">Powers autonomous vehicles, medical imaging, retail, security, and robotics globally</div>
+      </div>
+      <div class="concl-item">
+        <div class="concl-num">4</div>
+        <div class="concl-text">Became the gold standard for real-time object detection worldwide</div>
+      </div>
+      <div class="concl-item">
+        <div class="concl-num">5</div>
+        <div class="concl-text">Community-driven development continues even after the original author stepped away</div>
+      </div>
+    </div>
+    <div class="quote-box animate">
+      <div class="quote-text">"The best detector is one that finds everything in real-time — YOLO proved that is possible."</div>
+    </div>
+  </section>
+
+</div><!-- /deck -->
+
+<!-- SIDE ARROWS -->
+<button class="nav-arrow left"  id="prevBtn" onclick="go(-1)">&#8592;</button>
+<button class="nav-arrow right" id="nextBtn" onclick="go(1)">&#8594;</button>
+
+<!-- DOTS -->
+<nav id="nav">
+  <div id="dots"></div>
+  <span class="slide-count" id="counter">1 / 9</span>
+</nav>
+
+<a class="source" href="https://duyucare.dops.agency/" target="_blank">↗ duyucare.dops.agency</a>
+<div class="kbd-hint"><span class="kbd">←</span> <span class="kbd">→</span> to navigate</div>
+
+<script>
+  const slides = document.querySelectorAll('.slide');
+  const dotsEl = document.getElementById('dots');
+  const counter = document.getElementById('counter');
+  let cur = 0;
+  const N = slides.length;
+
+  // Build dots
+  for (let i = 0; i < N; i++) {
+    const d = document.createElement('div');
+    d.className = 'dot' + (i === 0 ? ' on' : '');
+    d.onclick = () => goTo(i);
+    dotsEl.appendChild(d);
+  }
+
+  function goTo(idx) {
+    if (idx < 0 || idx >= N || idx === cur) return;
+    slides[cur].classList.remove('active');
+    slides[cur].classList.add('exit');
+    setTimeout(() => slides[cur - (idx > cur ? 1 : -1) + (idx > cur ? 1 : -1) === idx ? cur : cur]
+      .classList.remove('exit'), 500);
+
+    // simpler approach
+    const prev = cur;
+    cur = idx;
+
+    slides[prev].classList.remove('active');
+    slides[prev].classList.add('exit');
+    setTimeout(() => slides[prev].classList.remove('exit'), 500);
+
+    slides[cur].classList.add('active');
+    updateDots();
+    triggerBars();
+  }
+
+  function go(d) { goTo(cur + d); }
+
+  function updateDots() {
+    document.querySelectorAll('.dot').forEach((d, i) => {
+      d.classList.toggle('on', i === cur);
+    });
+    counter.textContent = `${cur + 1} / ${N}`;
+  }
+
+  // Keyboard nav
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') go(1);
+    if (e.key === 'ArrowLeft'  || e.key === 'ArrowUp')   go(-1);
+  });
+
+  // Touch swipe
+  let tx = 0;
+  document.addEventListener('touchstart', e => tx = e.touches[0].clientX);
+  document.addEventListener('touchend', e => {
+    const diff = tx - e.changedTouches[0].clientX;
+    if (Math.abs(diff) > 50) go(diff > 0 ? 1 : -1);
+  });
+
+  // Animate bar charts when slide 7 becomes active
+  function triggerBars() {
+    if (cur !== 6) return; // slide index 6 = slide 7
+    document.querySelectorAll('#s7 .bar-fill').forEach(b => {
+      const w = b.style.getPropertyValue('--w');
+      b.style.width = '0';
+      requestAnimationFrame(() => {
+        setTimeout(() => { b.style.width = w; }, 80);
+      });
+    });
+  }
+
+  // Initial bar reset
+  document.querySelectorAll('#s7 .bar-fill').forEach(b => { b.style.width = '0'; });
+</script>
+</body>
+</html>
